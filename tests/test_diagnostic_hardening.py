@@ -186,11 +186,11 @@ def test_replace_failure_leaves_no_committed_record(
         candidate.operation_id,
     )
 
-    def fail_replace(src, dst):
+    def fail_link(src, dst):
         raise OSError("simulated replace failure")
 
     monkeypatch.setattr(
-        durable.os, "replace", fail_replace
+        durable.os, "link", fail_link
     )
 
     with pytest.raises(OSError):
@@ -221,7 +221,7 @@ def test_directory_sync_failure_has_ambiguous_durability(
     with pytest.raises(OSError):
         store.write(candidate.diagnostic)
 
-    # Replacement occurred before directory sync.
+    # Atomic publication occurred before directory sync.
     # The file may be visible even though durability
     # could not be confirmed.
     assert store.load() == candidate.diagnostic

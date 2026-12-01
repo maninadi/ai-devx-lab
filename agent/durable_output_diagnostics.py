@@ -116,7 +116,12 @@ def _sync_directory(path: Path) -> None:
 
 
 class DurableOutputDiagnosticStore:
-    """Single-writer, one-event-per-operation store."""
+    """First-publisher-wins diagnostic store.
+
+    Supports concurrent cooperative writers on
+    local filesystems supporting atomic hard links.
+    Published records must remain immutable.
+    """
 
     def __init__(self, root: Path, operation_id: str):
         # Reuse the event's existing ID validation.
@@ -153,19 +158,28 @@ class DurableOutputDiagnosticStore:
             )
 
         payload = _encode(event)
+
         existing = self.load()
+
         if existing is not None:
-            if existing == event:
-                return
-            raise DiagnosticConflict(
-                "Conflicting diagnostic event"
-            )
+            if existing != event:
+                raise DiagnosticConflict(
+                    "Conflicting diagnostic event"
+                )
+
+            # A previous publisher may have failed
+            # after publication but before syncing.
+            _sync_directory(self.root)
+            return
 
         self.root.mkdir(
-            parents=True, exist_ok=True, mode=0o700
+            parents=True,
+            exist_ok=True,
+            mode=0o700,
         )
 
         temporary = None
+
         try:
             with tempfile.NamedTemporaryFile(
                 mode="wb",
@@ -174,16 +188,40 @@ class DurableOutputDiagnosticStore:
                 delete=False,
             ) as file:
                 temporary = Path(file.name)
+
                 os.chmod(temporary, 0o600)
+
                 file.write(payload)
                 file.flush()
                 os.fsync(file.fileno())
 
-            # Single-writer assumption:
-            # no competing writer between load and replace.
-            os.replace(temporary, self.path)
+            try:
+                # Atomic ownership acquisition:
+                # never overwrite an existing record.
+                os.link(temporary, self.path)
+
+            except FileExistsError:
+                # Another writer won publication.
+                # Validate the winner's record.
+                winner = self.load()
+
+                if winner is None:
+                    raise DiagnosticConflict(
+                        "Published diagnostic disappeared"
+                    )
+
+                if winner != event:
+                    raise DiagnosticConflict(
+                        "Conflicting diagnostic event"
+                    )
+
+                # Identical event: idempotent success.
+
+            temporary.unlink()
             temporary = None
+
             _sync_directory(self.root)
+
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
