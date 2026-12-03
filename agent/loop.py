@@ -10,6 +10,10 @@ from uuid import uuid4
 from openai import OpenAI
 
 from agent.tools import execute_tool
+from agent.tool_contracts import (
+    openai_tool_definitions,
+    guard_dispatch,
+)
 from agent.trace import RunTrace
 from agent.context import ContextPolicy, ToolContextBudget
 from agent.evidence_ledger import EvidenceLedger
@@ -29,119 +33,7 @@ from agent.recovery_manifest import (
     seal_recovery_boundary,
 )
 
-
-TOOLS = [
-    {
-        "type": "function",
-        "name": "list_files",
-        "description": (
-            "List readable source and documentation "
-            "files in the repository."
-        ),
-        "strict": True,
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "type": "function",
-        "name": "read_file",
-        "description": (
-            "Read a repository file using a relative path."
-        ),
-        "strict": True,
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Repository-relative file path",
-                }
-            },
-            "required": ["path"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "type": "function",
-        "name": "search_repository",
-        "description": (
-            "Search repository source and documentation for literal text. "
-            "Returns file paths, matching line numbers, and short previews. "
-            "Use before reading full files when locating evidence."
-        ),
-        "strict": True,
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Literal search text, maximum 100 characters",
-                }
-            },
-            "required": ["query"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "type": "function",
-        "name": "read_file_range",
-        "description": (
-            "Read 1 to 40 numbered lines from a repository file. "
-            "Use line numbers discovered through search_repository."
-        ),
-        "strict": True,
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "start_line": {"type": "integer"},
-                "end_line": {"type": "integer"},
-            },
-            "required": ["path", "start_line", "end_line"],
-            "additionalProperties": False,
-        },
-    },
-    {
-        "type": "function",
-        "name": "review_constant",
-        "description": (
-            "Compare a proposed Python literal constant "
-            "value against simple assignments found in "
-            "complete, previously observed file excerpts. "
-            "Returns supported, contradicted, conflicting, "
-            "or insufficient. This does not establish "
-            "runtime application behavior."
-        ),
-        "strict": True,
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "name": {
-                    "type": "string",
-                    "description": (
-                        "Uppercase Python constant name"
-                    ),
-                },
-                "expected_literal": {
-                    "type": "string",
-                    "description": (
-                        "Python scalar literal, e.g. 0.15"
-                    ),
-                },
-            },
-            "required": [
-                "name",
-                "expected_literal",
-            ],
-            "additionalProperties": False,
-        },
-    }
-]
-
+TOOLS = openai_tool_definitions()
 
 INSTRUCTIONS = """
 You are a read-only repository investigation agent.
@@ -421,6 +313,10 @@ def run_agent(
             arguments=arguments,
             repo_root=repo_root,
         )
+
+    validated_dispatch = guard_dispatch(
+        dispatch_tool
+    )
 
     def move_state(
         target: AgentPhase,
@@ -763,7 +659,7 @@ def run_agent(
                                 outcome = run_tool_safely(
                                     name=call.name,
                                     raw_arguments=call.arguments,
-                                    dispatch=dispatch_tool,
+                                    dispatch=validated_dispatch,
                                     max_attempts=2,
                                 )
                                 result = outcome.result
