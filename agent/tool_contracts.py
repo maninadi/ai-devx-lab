@@ -149,8 +149,21 @@ def tool_names() -> tuple[str, ...]:
     return tuple(_VALIDATORS)
 
 
-def openai_tool_definitions() -> list[dict]:
-    """Export canonical contracts for Responses API."""
+def canonical_tool_contracts() -> list[dict]:
+    """Return independent copies of built-in contracts."""
+    return deepcopy(_TOOL_CONTRACTS)
+
+
+def openai_tool_definitions(
+    contracts: list[dict] | None = None,
+) -> list[dict]:
+    """Export contracts for the Responses API."""
+
+    selected = (
+        _TOOL_CONTRACTS
+        if contracts is None
+        else contracts
+    )
 
     return [
         {
@@ -162,12 +175,20 @@ def openai_tool_definitions() -> list[dict]:
             ),
             "strict": True,
         }
-        for contract in _TOOL_CONTRACTS
+        for contract in selected
     ]
 
 
-def anthropic_tool_definitions() -> list[dict]:
-    """Export definitions only; no provider calls."""
+def anthropic_tool_definitions(
+    contracts: list[dict] | None = None,
+) -> list[dict]:
+    """Export contracts without provider calls."""
+
+    selected = (
+        _TOOL_CONTRACTS
+        if contracts is None
+        else contracts
+    )
 
     return [
         {
@@ -178,8 +199,27 @@ def anthropic_tool_definitions() -> list[dict]:
             ),
             "strict": True,
         }
-        for contract in _TOOL_CONTRACTS
+        for contract in selected
     ]
+
+
+def validate_arguments(
+    validator,
+    arguments: dict,
+) -> None:
+
+    if not isinstance(arguments, dict):
+        raise ToolContractError(
+            "Arguments must be an object"
+        )
+
+    try:
+        validator.validate(arguments)
+
+    except ValidationError as exc:
+        raise ToolContractError(
+            "Arguments violate tool schema"
+        ) from exc
 
 
 def validate_tool_arguments(
@@ -199,20 +239,10 @@ def validate_tool_arguments(
             "Unknown tool"
         )
 
-    if not isinstance(arguments, dict):
-        raise ToolContractError(
-            "Arguments must be an object"
-        )
-
-    try:
-        validator.validate(arguments)
-
-    except ValidationError as exc:
-        # Do not expose raw argument values to
-        # the model through validation errors.
-        raise ToolContractError(
-            "Arguments violate tool schema"
-        ) from exc
+    validate_arguments(
+        validator,
+        arguments,
+    )
 
 
 def guard_dispatch(

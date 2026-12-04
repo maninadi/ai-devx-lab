@@ -10,10 +10,8 @@ from uuid import uuid4
 from openai import OpenAI
 
 from agent.tools import execute_tool
-from agent.tool_contracts import (
-    openai_tool_definitions,
-    guard_dispatch,
-)
+from agent.tool_contracts import openai_tool_definitions
+from agent.repository_tool_registry import build_repository_registry
 from agent.trace import RunTrace
 from agent.context import ContextPolicy, ToolContextBudget
 from agent.evidence_ledger import EvidenceLedger
@@ -314,9 +312,14 @@ def run_agent(
             repo_root=repo_root,
         )
 
-    validated_dispatch = guard_dispatch(
-        dispatch_tool
+    registry = build_repository_registry(
+        repo_root=repo_root,
+        literal_index=literal_index,
     )
+
+    tool_view = registry.select()
+
+    validated_dispatch = tool_view.dispatch
 
     def move_state(
         target: AgentPhase,
@@ -432,7 +435,7 @@ def run_agent(
                 "model": model,
                 "instructions": INSTRUCTIONS,
                 "input": next_input,
-                "tools": TOOLS,
+                "tools": tool_view.openai_definitions(),
                 "tool_choice": tool_choice,
                 "max_output_tokens": 1600,
                 "store": True,
