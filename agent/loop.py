@@ -21,7 +21,12 @@ from agent.tool_recovery import run_tool_safely
 from agent.execution_budget import BudgetPolicy, BudgetDecision, ExecutionBudget
 from agent.cost_accounting import CostLedger, TokenRates
 from agent.agent_state import AgentPhase, AgentStateMachine
-from agent.checkpoint import CheckpointStore, ToolBatchJournal, ToolCall
+from agent.checkpoint import CheckpointStore, ToolBatchJournal
+from agent.tool_invocations import (
+    ToolResult,
+    decode_openai_calls,
+    InvocationProtocolError,
+)
 from agent.run_recovery import RunSnapshot, RunSnapshotStore
 from agent.working_memory import WorkingMemory, MemoryCapsuleStore
 from agent.context_reconstruction import compaction_advice
@@ -544,11 +549,31 @@ def run_agent(
                     f"Model status: {response.status}"
                 )
 
-            calls = [
-                item
-                for item in response.output
-                if item.type == "function_call"
-            ]
+            try:
+                calls = decode_openai_calls(
+                    response.output
+                )
+
+            except InvocationProtocolError:
+
+                move_state(
+                    AgentPhase.FINISHED,
+                    "invalid_tool_invocation",
+                    turn,
+                )
+
+                trace.emit(
+                    "run_finished",
+                    status="abstained",
+                    reason="invalid_tool_invocation",
+                    turns=turn,
+                )
+
+                return (
+                    "ABSTAIN: The model returned "
+                    "an invalid tool invocation. "
+                    "Inspect the execution trace."
+                )
 
             if state_machine.phase == AgentPhase.FINAL_REQUEST and calls:
                 move_state(
@@ -579,17 +604,8 @@ def run_agent(
                         run_id=checkpoint_run_id,
                         response_id=response.id,
                         turn=turn,
-                        calls=[
-                            ToolCall(
-                                call_id=call.call_id,
-                                name=call.name,
-                                arguments=call.arguments,
-                            )
-                            for call in calls
-                        ],
+                        calls=calls,
                     )
-
-                results = []
 
                 for call in calls:
 
@@ -769,15 +785,16 @@ def run_agent(
                             output.encode("utf-8")
                         ),
                     )
-                    journal.complete_call(
-                        call.call_id,
-                        output
+                    correlated_result = (
+                        ToolResult.for_invocation(
+                            call,
+                            output,
+                        )
                     )
-                    results.append({
-                        "type": "function_call_output",
-                        "call_id": call.call_id,
-                        "output": output,
-                    })
+
+                    journal.complete_result(
+                        correlated_result
+                    )
 
                 persisted_outputs = journal.finish()
                 previous_response_id = response.id

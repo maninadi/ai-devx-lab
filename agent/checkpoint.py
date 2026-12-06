@@ -13,26 +13,17 @@ from dataclasses import (
 from pathlib import Path
 from typing import Callable
 
+from agent.tool_invocations import (
+    ToolInvocation as ToolCall,
+    ToolResult,
+    encode_openai_result,
+)
+
 
 class RecoveryBlocked(RuntimeError):
     """
     Execution cannot safely resume automatically.
     """
-
-
-@dataclass(frozen=True)
-class ToolCall:
-    call_id: str
-    name: str
-    arguments: str
-
-    def __post_init__(self) -> None:
-        if (
-            not self.call_id
-            or not self.name
-            or not isinstance(self.arguments, str)
-        ):
-            raise ValueError("Invalid tool call")
 
 
 @dataclass
@@ -126,13 +117,12 @@ class BatchCheckpoint:
             )
 
         return [
-            {
-                "type": "function_call_output",
-                "call_id": call.call_id,
-                "output": self.outputs[
-                    call.call_id
-                ],
-            }
+            encode_openai_result(
+                ToolResult.for_invocation(
+                    call,
+                    self.outputs[call.call_id],
+                )
+            )
             for call in self.calls
         ]
 
@@ -318,6 +308,21 @@ class ToolBatchJournal:
         checkpoint.in_flight = None
 
         self.store.save(checkpoint)
+
+    def complete_result(
+        self,
+        result: ToolResult,
+    ) -> None:
+
+        if not isinstance(result, ToolResult):
+            raise ValueError(
+                "Expected a correlated tool result"
+            )
+
+        self.complete_call(
+            result.call_id,
+            result.output,
+        )
 
     def finish(
         self,
