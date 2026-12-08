@@ -58,45 +58,44 @@ def run_tool_safely(
     max_attempts: int = 2,
     sleep_fn: Callable[[float], None] = sleep,
 ) -> ToolOutcome:
-    """
-    Execute a read-only tool with bounded recovery.
-
-    Automatic retries are permitted only for
-    transient timeout or connection failures.
-
-    Do not use this retry policy for tools
-    with side effects.
-    """
+    """Compatibility entry point for raw arguments."""
 
     if max_attempts not in (1, 2):
         raise ValueError(
             "max_attempts must be 1 or 2"
         )
 
-    # Validate before dispatching anything.
-
-    if (
-        not isinstance(raw_arguments, str)
-        or len(raw_arguments) > 8192
-    ):
-        return _failure(
-            "invalid_arguments",
-            "replan",
-            0,
-            [],
-        )
-
-    try:
-        arguments = json.loads(
+    return run_parsed_tool_safely(
+        name=name,
+        arguments=parse_tool_arguments(
             raw_arguments
-        )
+        ),
+        dispatch=dispatch,
+        max_attempts=max_attempts,
+        sleep_fn=sleep_fn,
+    )
 
-    except (ValueError, TypeError):
-        return _failure(
-            "invalid_arguments",
-            "replan",
-            0,
-            [],
+
+def run_parsed_tool_safely(
+    *,
+    name: str,
+    arguments: dict[str, Any] | None,
+    dispatch: Callable[
+        [str, dict[str, Any]],
+        dict[str, Any],
+    ],
+    max_attempts: int = 2,
+    sleep_fn: Callable[[float], None] = sleep,
+) -> ToolOutcome:
+    """Execute parsed arguments with read-only recovery.
+
+    Internal application callers must supply arguments
+    obtained through the trusted parsing boundary.
+    """
+
+    if max_attempts not in (1, 2):
+        raise ValueError(
+            "max_attempts must be 1 or 2"
         )
 
     if not isinstance(arguments, dict):
@@ -218,3 +217,30 @@ def run_tool_safely(
         )
 
     raise AssertionError("Unreachable")
+
+
+def parse_tool_arguments(
+    raw_arguments: str,
+) -> dict[str, Any] | None:
+    """Parse bounded JSON object arguments.
+
+    None represents invalid input.
+    An empty dictionary is valid input.
+    """
+
+    if (
+        not isinstance(raw_arguments, str)
+        or len(raw_arguments) > 8192
+    ):
+        return None
+
+    try:
+        arguments = json.loads(raw_arguments)
+
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+    if not isinstance(arguments, dict):
+        return None
+
+    return arguments

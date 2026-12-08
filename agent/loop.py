@@ -1,6 +1,5 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-import json
 import os
 from pathlib import Path
 from decimal import Decimal
@@ -16,9 +15,9 @@ from agent.trace import RunTrace
 from agent.context import ContextPolicy, ToolContextBudget
 from agent.evidence_ledger import EvidenceLedger
 from agent.claim_review import LiteralFactIndex
-from agent.week2_review import (FinalStatus, FinalReview, tool_choice_for_turn, review_final_answer)
-from agent.tool_recovery import run_tool_safely
-from agent.execution_budget import BudgetPolicy, BudgetDecision, ExecutionBudget
+from agent.week2_review import tool_choice_for_turn, review_final_answer
+from agent.tool_execution import execute_readonly_invocation
+from agent.execution_budget import BudgetPolicy, ExecutionBudget
 from agent.cost_accounting import CostLedger, TokenRates
 from agent.agent_state import AgentPhase, AgentStateMachine
 from agent.checkpoint import CheckpointStore, ToolBatchJournal
@@ -612,126 +611,26 @@ def run_agent(
                     journal.start_call(
                         call.call_id
                     )
-                    if cost_limit_reached:
-
-                        result = {
-                            "ok": False,
-                            "error": {
-                                "code": "cost_budget_reached",
-                                "message": (
-                                    "Further tool execution is "
-                                    "disabled by the application."
-                                ),
-                            },
-                            "recovery": "stop",
-                        }
-
-                        trace.emit(
-                            "cost_budget_blocked_tool",
+                    outcome = (
+                        execute_readonly_invocation(
+                            invocation=call,
+                            budget=execution_budget,
+                            dispatch=validated_dispatch,
+                            emit=trace.emit,
                             turn=turn,
-                            call_id=call.call_id,
-                            tool_name=call.name,
+                            cost_limit_reached=(
+                                cost_limit_reached
+                            ),
+                            stop_requested=force_final,
                         )
-                    else:
-                        trace.emit(
-                            "tool_requested",
-                            turn=turn,
-                            tool=call.name,
-                            call_id=call.call_id,
-                        )
+                    )
 
-                        try:
-                            arguments = json.loads(
-                                call.arguments
-                            )
+                    result = outcome.result
 
-                            decision = execution_budget.admit(
-                                name=call.name,
-                                raw_arguments=call.arguments,
-                            )
-
-                            trace.emit(
-                                "budget_checked",
-                                turn=turn,
-                                tool_name=call.name,
-                                call_id=call.call_id,
-                                allowed=decision.allowed,
-                                reason=decision.reason,
-                                calls_used=decision.calls_used,
-                            )
-
-                            if not decision.allowed:
-                                result = {
-                                    "ok": False,
-                                    "error": {
-                                        "code": decision.reason,
-                                        "message": (
-                                            "Tool execution was blocked by the application budget"
-                                        ),
-                                    },
-                                    "recovery": "stop",
-                                }
-
-                                force_final = True
-
-                            else:
-                                outcome = run_tool_safely(
-                                    name=call.name,
-                                    raw_arguments=call.arguments,
-                                    dispatch=validated_dispatch,
-                                    max_attempts=2,
-                                )
-                                result = outcome.result
-                                force_final = (
-                                    force_final or outcome.decision == "stop"
-                                )
-                                for event in outcome.events:
-
-                                    trace.emit(
-                                        event["event"],
-                                        turn=turn,
-                                        tool_name=call.name,
-                                        call_id=call.call_id,
-                                        attempt=event["attempt"],
-                                        error_code=event.get(
-                                            "error_code"
-                                        ),
-                                    )
-
-                                trace.emit(
-                                    "tool_recovery_decided",
-                                    turn=turn,
-                                    tool_name=call.name,
-                                    call_id=call.call_id,
-                                    decision=outcome.decision,
-                                    attempts=outcome.attempts,
-                                )
-
-                                if call.name == "review_constant":
-
-                                    trace.emit(
-                                        "claim_reviewed",
-                                        turn=turn,
-                                        call_id=call.call_id,
-                                        name=arguments.get("name"),
-                                        status=result.get("status"),
-                                        evidence_count=result.get(
-                                            "evidence_total",
-                                            0,
-                                        ),
-                                    )
-
-                        except (ValueError, TypeError):
-                            result = {
-                                "ok": False,
-                                "error": "Invalid arguments",
-                            }
-
-                        except Exception:
-                            result = {
-                                "ok": False,
-                                "error": "Tool execution failed",
-                            }
+                    force_final = (
+                        force_final
+                        or outcome.decision == "stop"
+                    )
 
                     output, context_metadata = (
                         context_budget.prepare(

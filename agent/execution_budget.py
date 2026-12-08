@@ -106,16 +106,17 @@ class ExecutionBudget:
         except (ValueError, TypeError):
             normalized = str(raw_arguments)
 
-        payload = f"{name}:{normalized}"
-
-        return hashlib.sha256(
-            payload.encode("utf-8")
-        ).hexdigest()
+        return ExecutionBudget.fingerprint_normalized(
+            name,
+            normalized,
+        )
 
     def admit(
         self,
         name: str,
         raw_arguments: str,
+        *,
+        normalized_arguments: str | None = None,
     ) -> BudgetDecision:
         """
         Decide whether a requested tool operation
@@ -139,10 +140,19 @@ class ExecutionBudget:
                 self.calls_used,
             )
 
-        key = self.fingerprint(
-            name,
-            raw_arguments,
-        )
+        if normalized_arguments is None:
+
+            key = self.fingerprint(
+                name,
+                raw_arguments,
+            )
+
+        else:
+
+            key = self.fingerprint_normalized(
+                name,
+                normalized_arguments,
+            )
 
         previous = self.request_counts.get(
             key,
@@ -165,3 +175,20 @@ class ExecutionBudget:
             "allowed",
             self.calls_used,
         )
+
+    @staticmethod
+    def fingerprint_normalized(
+        name: str,
+        normalized_arguments: str,
+    ) -> str:
+
+        payload = (
+            f"{name}:{normalized_arguments}"
+        )
+
+        return hashlib.sha256(
+            payload.encode(
+                "utf-8",
+                errors="surrogatepass",
+            )
+        ).hexdigest()
