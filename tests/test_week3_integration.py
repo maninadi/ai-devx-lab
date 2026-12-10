@@ -422,8 +422,7 @@ def test_finalization_tool_request_is_terminal(
         raise PermissionError("read denied")
 
     monkeypatch.setattr(
-        agent_loop,
-        "execute_tool",
+        "agent.repository_tool_registry.read_file_range",
         deny,
     )
 

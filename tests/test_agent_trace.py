@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import agent.loop as agent_loop
+import agent.repository_tool_registry as repository_tools
 import pytest
 from agent.loop import run_agent
 
@@ -102,15 +103,15 @@ def test_agent_transition_paths(tmp_path, monkeypatch, scenario, phases):
         final_answer=None if scenario == "tools" else abstention,
     )
     calls = []
-    execute_tool = agent_loop.execute_tool
+    read_file_range = repository_tools.read_file_range
 
     def dispatch(**kwargs):
         calls.append(kwargs)
         if scenario == "failure":
             raise PermissionError()
-        return execute_tool(**kwargs)
+        return read_file_range(**kwargs)
 
-    monkeypatch.setattr(agent_loop, "execute_tool", dispatch)
+    monkeypatch.setattr(repository_tools, "read_file_range", dispatch)
     answer = run_agent(
         task="Explain Gold discounts", repo_root=tmp_path,
         client=client, trace_dir=trace_dir,
@@ -140,7 +141,7 @@ def test_unexpected_finalization_tool_is_not_dispatched(tmp_path, monkeypatch):
         calls.append(client.responses.counter)
         raise PermissionError()
 
-    monkeypatch.setattr(agent_loop, "execute_tool", dispatch)
+    monkeypatch.setattr(repository_tools, "read_file_range", dispatch)
     answer = run_agent(
         task="Explain Gold discounts", repo_root=tmp_path,
         client=client, trace_dir=trace_dir,
@@ -250,19 +251,18 @@ def test_agent_retries_tool_timeout(tmp_path, monkeypatch):
     trace_dir = tmp_path / "traces"
     client = FakeClient()
     calls = []
-    execute_tool = agent_loop.execute_tool
+    read_file_range = repository_tools.read_file_range
 
-    def flaky_dispatch(*, name, arguments, repo_root):
-        calls.append((name, arguments, repo_root))
+    def flaky_dispatch(*, repo_root, **arguments):
+        calls.append(("read_file_range", arguments, repo_root))
         if len(calls) == 1:
             raise TimeoutError()
-        return execute_tool(
-            name=name,
-            arguments=arguments,
+        return read_file_range(
             repo_root=repo_root,
+            **arguments,
         )
 
-    monkeypatch.setattr(agent_loop, "execute_tool", flaky_dispatch)
+    monkeypatch.setattr(repository_tools, "read_file_range", flaky_dispatch)
 
     answer = run_agent(
         task="Explain Gold discounts",
@@ -328,15 +328,15 @@ def test_agent_blocks_third_identical_request(tmp_path, monkeypatch, final_answe
     trace_dir = tmp_path / "traces"
     client = FakeClient(tool_requests=3, final_answer=final_answer)
     calls = []
-    execute_tool = agent_loop.execute_tool
+    read_file_range = repository_tools.read_file_range
     policy = agent_loop.BudgetPolicy(max_tool_calls=8, max_repeats=2)
     monkeypatch.setattr(agent_loop, "BudgetPolicy", lambda **kwargs: policy)
 
-    def recording_dispatch(*, name, arguments, repo_root):
-        calls.append((client.responses.counter, name, arguments, repo_root))
-        return execute_tool(name=name, arguments=arguments, repo_root=repo_root)
+    def recording_dispatch(*, repo_root, **arguments):
+        calls.append((client.responses.counter, "read_file_range", arguments, repo_root))
+        return read_file_range(repo_root=repo_root, **arguments)
 
-    monkeypatch.setattr(agent_loop, "execute_tool", recording_dispatch)
+    monkeypatch.setattr(repository_tools, "read_file_range", recording_dispatch)
 
     answer = run_agent(
         task="Explain Gold discounts",
@@ -407,13 +407,13 @@ def test_cost_limit_preserves_final_gate(tmp_path, monkeypatch, final_answer, ex
     trace_dir = tmp_path / "traces"
     client = FakeClient(tool_requests=2, final_answer=final_answer)
     calls = []
-    execute_tool = agent_loop.execute_tool
+    read_file_range = repository_tools.read_file_range
 
     def dispatch(**kwargs):
         calls.append(client.responses.counter)
-        return execute_tool(**kwargs)
+        return read_file_range(**kwargs)
 
-    monkeypatch.setattr(agent_loop, "execute_tool", dispatch)
+    monkeypatch.setattr(repository_tools, "read_file_range", dispatch)
     answer = run_agent(
         task="Explain Gold discounts", repo_root=repo_root,
         client=client, trace_dir=trace_dir,
