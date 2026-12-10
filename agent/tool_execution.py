@@ -9,6 +9,7 @@ from typing import Callable
 from agent.execution_budget import ExecutionBudget
 
 from agent.tool_invocations import ToolInvocation
+from agent.tool_results import failure_result
 
 from agent.tool_recovery import (
     ToolOutcome,
@@ -19,18 +20,15 @@ from agent.tool_recovery import (
 
 def _blocked_outcome(code: str) -> ToolOutcome:
 
+    result = failure_result(code)
+
+    if result["recovery"] != "stop":
+        raise RuntimeError(
+            "Blocked outcome must stop execution"
+        )
+
     return ToolOutcome(
-        result={
-            "ok": False,
-            "error": {
-                "code": code,
-                "message": (
-                    "Tool execution was blocked "
-                    "by application policy."
-                ),
-            },
-            "recovery": "stop",
-        },
+        result=result,
         decision="stop",
         attempts=0,
         events=(),

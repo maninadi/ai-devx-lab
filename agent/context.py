@@ -48,6 +48,7 @@ class ToolContextBudget:
         raw = json.dumps(
             result,
             ensure_ascii=True,
+            allow_nan=False,
         )
 
         remaining = (

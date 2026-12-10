@@ -6,6 +6,12 @@ from dataclasses import dataclass
 from time import sleep
 from typing import Any, Callable, Literal
 
+from agent.tool_results import (
+    ResultContractError,
+    failure_result,
+    normalize_handler_result,
+)
+
 
 Decision = Literal[
     "continue",
@@ -29,18 +35,15 @@ def _failure(
     events: list[dict[str, Any]],
 ) -> ToolOutcome:
 
+    result = failure_result(code)
+
+    if result["recovery"] != decision:
+        raise RuntimeError(
+            "Recovery policy conflicts with error catalog"
+        )
+
     return ToolOutcome(
-        result={
-            "ok": False,
-            "error": {
-                "code": code,
-                "message": (
-                    "Tool execution did not produce "
-                    "usable evidence."
-                ),
-            },
-            "recovery": decision,
-        },
+        result=result,
         decision=decision,
         attempts=attempts,
         events=tuple(events),
@@ -184,12 +187,14 @@ def run_parsed_tool_safely(
                 events,
             )
 
-        # Validate the result contract.
+        try:
 
-        if (
-            not isinstance(result, dict)
-            or type(result.get("ok")) is not bool
-        ):
+            result = normalize_handler_result(
+                result
+            )
+
+        except ResultContractError:
+
             return _failure(
                 "invalid_tool_result",
                 "stop",
@@ -199,12 +204,9 @@ def run_parsed_tool_safely(
 
         if result["ok"] is False:
 
-            # A tool-reported failure is not
-            # automatically considered transient.
-
             return ToolOutcome(
                 result=result,
-                decision="replan",
+                decision=result["recovery"],
                 attempts=attempt,
                 events=tuple(events),
             )
