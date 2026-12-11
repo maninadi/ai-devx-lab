@@ -22,7 +22,6 @@ from agent.cost_accounting import CostLedger, TokenRates
 from agent.agent_state import AgentPhase, AgentStateMachine
 from agent.checkpoint import CheckpointStore, ToolBatchJournal
 from agent.tool_invocations import (
-    ToolResult,
     decode_openai_calls,
     InvocationProtocolError,
 )
@@ -34,6 +33,7 @@ from agent.recovery_manifest import (
     RecoveryManifestStore,
     seal_recovery_boundary,
 )
+from agent.tool_batch import execute_tool_batch
 
 TOOLS = openai_tool_definitions()
 
@@ -599,38 +599,30 @@ def run_agent(
                         "model_requested_tools",
                         turn,
                     )
-                    journal.begin(
-                        run_id=checkpoint_run_id,
-                        response_id=response.id,
+
+                def execute_call(
+                    call,
+                    stopped,
+                ):
+
+                    return execute_readonly_invocation(
+                        invocation=call,
+                        budget=execution_budget,
+                        dispatch=validated_dispatch,
+                        emit=trace.emit,
                         turn=turn,
-                        calls=calls,
+                        cost_limit_reached=(
+                            cost_limit_reached
+                        ),
+                        stop_requested=stopped,
                     )
 
-                for call in calls:
-
-                    journal.start_call(
-                        call.call_id
-                    )
-                    outcome = (
-                        execute_readonly_invocation(
-                            invocation=call,
-                            budget=execution_budget,
-                            dispatch=validated_dispatch,
-                            emit=trace.emit,
-                            turn=turn,
-                            cost_limit_reached=(
-                                cost_limit_reached
-                            ),
-                            stop_requested=force_final,
-                        )
-                    )
+                def prepare_call(
+                    call,
+                    outcome,
+                ):
 
                     result = outcome.result
-
-                    force_final = (
-                        force_final
-                        or outcome.decision == "stop"
-                    )
 
                     output, context_metadata = (
                         context_budget.prepare(
@@ -684,18 +676,27 @@ def run_agent(
                             output.encode("utf-8")
                         ),
                     )
-                    correlated_result = (
-                        ToolResult.for_invocation(
-                            call,
-                            output,
-                        )
-                    )
+                    return output
 
-                    journal.complete_result(
-                        correlated_result
-                    )
+                batch_outcome = execute_tool_batch(
+                    journal=journal,
+                    run_id=checkpoint_run_id,
+                    response_id=response.id,
+                    turn=turn,
+                    calls=calls,
+                    execute=execute_call,
+                    prepare=prepare_call,
+                    stop_requested=force_final,
+                )
 
-                persisted_outputs = journal.finish()
+                force_final = (
+                    batch_outcome.stop_requested
+                )
+
+                persisted_outputs = (
+                    batch_outcome.outputs
+                )
+
                 previous_response_id = response.id
                 next_input = persisted_outputs
                 move_state(

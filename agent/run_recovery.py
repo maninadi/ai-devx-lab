@@ -547,6 +547,15 @@ def validate_recovery_boundary(
             "A tool is still in flight"
         )
 
+    if (
+        checkpoint.stop_requested
+        and snapshot.phase
+        != AgentPhase.FINAL_REQUEST.value
+    ):
+        raise RecoveryBlocked(
+            "Stopped batch requires "
+            "a finalization snapshot"
+        )
     return checkpoint.ordered_outputs()
 
 

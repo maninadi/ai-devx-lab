@@ -43,6 +43,8 @@ class BatchCheckpoint:
 
     version: int = 1
 
+    stop_requested: bool = False
+
     def __post_init__(self) -> None:
 
         if (
@@ -53,6 +55,11 @@ class BatchCheckpoint:
         ):
             raise ValueError(
                 "Invalid checkpoint header"
+            )
+
+        if type(self.stop_requested) is not bool:
+            raise ValueError(
+                "Invalid checkpoint stop state"
             )
 
         if self.stage not in {
@@ -232,6 +239,7 @@ class ToolBatchJournal:
         response_id: str,
         turn: int,
         calls: list[ToolCall],
+        stop_requested: bool = False,
     ) -> None:
 
         previous = self.store.load()
@@ -250,6 +258,7 @@ class ToolBatchJournal:
             response_id=response_id,
             turn=turn,
             calls=calls,
+            stop_requested=stop_requested,
         )
 
         self.store.save(checkpoint)
@@ -283,6 +292,27 @@ class ToolBatchJournal:
             )
 
         checkpoint.in_flight = call_id
+
+        self.store.save(checkpoint)
+
+    def mark_stopped(
+        self,
+        call_id: str,
+    ) -> None:
+        """Durably latch a stop decision."""
+
+        checkpoint = self._active()
+
+        if checkpoint.in_flight != call_id:
+            raise RecoveryBlocked(
+                "Stop must belong to "
+                "the in-flight invocation"
+            )
+
+        if checkpoint.stop_requested:
+            return
+
+        checkpoint.stop_requested = True
 
         self.store.save(checkpoint)
 
@@ -388,6 +418,12 @@ def recover_readonly_batch(
 
     if checkpoint.stage == "ready_for_model":
         return checkpoint.ordered_outputs()
+
+    if checkpoint.stop_requested:
+        raise RecoveryBlocked(
+            "Stopped tool batch cannot "
+            "automatically resume execution"
+        )
 
     if (
         checkpoint.in_flight is not None

@@ -1,3 +1,9 @@
+from agent.checkpoint import (
+    CheckpointStore,
+    ToolBatchJournal,
+    ToolCall,
+)
+from dataclasses import replace
 from datetime import (
     datetime,
     timedelta,
@@ -27,6 +33,7 @@ from agent.run_recovery import (
     restore_state_machine,
     restore_execution_budget,
     restore_cost_ledger,
+    validate_recovery_boundary
 )
 
 from agent.checkpoint import RecoveryBlocked
@@ -226,3 +233,109 @@ def test_invalid_state_history_blocks_restore():
 
     with pytest.raises(RecoveryBlocked):
         restore_state_machine(snapshot)
+
+
+def test_stopped_batch_accepts_finalization_snapshot(
+    tmp_path,
+):
+
+    snapshot = make_snapshot()
+
+    store = CheckpointStore(
+        tmp_path / "tool.json"
+    )
+
+    journal = ToolBatchJournal(store)
+
+    journal.begin(
+        run_id=snapshot.run_id,
+        response_id=snapshot.response_id,
+        turn=snapshot.turn,
+        calls=[
+            ToolCall(
+                "call_A",
+                "list_files",
+                "{}",
+            )
+        ],
+        stop_requested=True,
+    )
+
+    journal.start_call("call_A")
+
+    journal.complete_call(
+        "call_A",
+        '{"ok":false}',
+    )
+
+    expected = journal.finish()
+
+    assert validate_recovery_boundary(
+        snapshot,
+        store,
+    ) == expected
+
+
+def test_stopped_batch_rejects_investigation_snapshot(
+    tmp_path,
+):
+
+    snapshot = make_snapshot()
+
+    store = CheckpointStore(
+        tmp_path / "tool.json"
+    )
+
+    journal = ToolBatchJournal(store)
+
+    journal.begin(
+        run_id=snapshot.run_id,
+        response_id=snapshot.response_id,
+        turn=snapshot.turn,
+        calls=[
+            ToolCall(
+                "call_A",
+                "list_files",
+                "{}",
+            )
+        ],
+        stop_requested=True,
+    )
+
+    journal.start_call("call_A")
+
+    journal.complete_call(
+        "call_A",
+        '{"ok":false}',
+    )
+
+    journal.finish()
+
+    # Construct a consistent investigation history.
+
+    transitions = [
+        *snapshot.transitions[:2],
+        {
+            **snapshot.transitions[2],
+            "target": AgentPhase.MODEL_REQUEST.value,
+            "reason": "tool_results_ready",
+        },
+    ]
+
+    investigation = replace(
+        snapshot,
+        phase=AgentPhase.MODEL_REQUEST.value,
+        transitions=transitions,
+    )
+
+    investigation.validate()
+
+    with pytest.raises(
+        RecoveryBlocked,
+        match="Stopped batch requires",
+    ):
+
+        validate_recovery_boundary(
+            investigation,
+            store,
+        )
